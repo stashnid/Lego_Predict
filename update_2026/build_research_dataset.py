@@ -154,6 +154,8 @@ def fresh_history(args, url_to_set):
     daily["set_id"] = daily["url"].map(url_to_set)
     daily["month"] = daily["day"].dt.strftime("%Y-%m")
     daily = daily[daily["month"].gt(LEGACY_END)]
+    mismatched_id = daily["set_id"].notna() & ~daily["set_no"].str.strip().eq(daily["set_id"]).fillna(False)
+    bad_ids = pd.MultiIndex.from_frame(daily.loc[mismatched_id, ["url", "month"]]).unique()
     counts = daily.groupby(["url", "day"])["price_pln"].transform("nunique")
     ambiguous_day_rows = int(counts.gt(1).sum())
     # A month containing a conflicting same-day chart price is held back as a unit.
@@ -163,10 +165,11 @@ def fresh_history(args, url_to_set):
         set_id=("set_id", "first"), price_pln=("price_pln", "max"),
         daily_points=("day", "nunique")
     ).reset_index().rename(columns={"url": "source_url"})
-    bad_month = pd.MultiIndex.from_frame(monthly[["source_url", "month"]].rename(columns={"source_url": "url"})).isin(bad_groups)
+    keys = pd.MultiIndex.from_frame(monthly[["source_url", "month"]].rename(columns={"source_url": "url"}))
     monthly["observation_status"] = np.select(
-        [monthly["set_id"].isna(), bad_month],
-        ["ambiguous_or_unmatched_set", "conflicting_daily_prices"], default="observed",
+        [monthly["set_id"].isna(), keys.isin(bad_ids), keys.isin(bad_groups)],
+        ["ambiguous_or_unmatched_set", "catalogue_identity_unverified", "conflicting_daily_prices"],
+        default="observed",
     )
     monthly["price_pln"] = monthly["price_pln"].where(monthly["observation_status"].eq("observed"))
     monthly["source"] = "promoklocki_refresh"
@@ -216,6 +219,11 @@ def capture_rows(cache):
 def published_history(args, url_to_set):
     chart_rows, monthly_rows, page_rows = [], [], []
     for record in capture_rows(args.promoklocki_cache):
+        retrieved = pd.Timestamp(record["retrieved_at_utc"])
+        if retrieved.tzinfo is not None:
+            retrieved = retrieved.tz_convert("UTC")
+        if retrieved.date() > args.as_of:
+            continue
         url = record["source_url"]
         status = record["status"]
         set_id = url_to_set.get(url)
@@ -312,7 +320,9 @@ def release_listings(args, sets):
     columns = ["set_id", "set_number", "release_date_listed", "name_listed", "pl_rrp_as_listed",
                "current_offer_pln", "collected_on", "product_url", "source_url"]
     if args.release_listings_csv is not None:
-        return pd.read_csv(args.release_listings_csv, dtype={"set_id": "string", "set_number": "string"})[columns]
+        listings = pd.read_csv(args.release_listings_csv, dtype={"set_id": "string", "set_number": "string"})[columns]
+        dates = listings[["release_date_listed", "collected_on"]].apply(pd.to_datetime, format="%Y-%m-%d")
+        return listings.loc[dates.le(pd.Timestamp(args.as_of)).all(axis=1)].copy()
     rows = []
     if args.release_index_dir is None:
         return pd.DataFrame(columns=columns)
@@ -359,6 +369,20 @@ def year_counts(series):
     return {str(year): int(count) for year, count in series.value_counts().sort_index().items()}
 
 
+def attach_current_page_metadata(candidates, pages, mapping):
+    candidates = candidates.merge(pages.drop(columns="source_url"), on="set_id", how="left", validate="one_to_one")
+    default_status = np.where(candidates["set_id"].isin(mapping), "not_collected", "no_verified_legacy_url")
+    candidates["collection_status"] = candidates["collection_status"].fillna(
+        pd.Series(default_status, index=candidates.index)
+    )
+    displayed = candidates["catalogue_pln_as_displayed"]
+    archived = candidates["pl_rrp_legacy_candidate"]
+    candidates["current_rrp_matches_legacy"] = (
+        displayed.sub(archived).abs().lt(0.005).astype("boolean").where(displayed.notna() & archived.notna())
+    )
+    return candidates
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("legacy-catalog", "legacy-history", "rebrickable-sets", "rebrickable-themes",
@@ -382,16 +406,8 @@ def main():
     live_pages, chart, live_monthly = published_history(args, mapping)
     cpi = cpi_table(args)
     candidates, usable = analyse(args, sets, history, cpi, missing_latest_status="missing_verified_post_2023_price", source_name="archive_monthly_max")
-    live_candidates, live_usable = analyse(args, sets, live_monthly, cpi, missing_latest_status="missing_published_minimum", source_name="promoklocki_published_monthly_min")
-    live_candidates = live_candidates.merge(live_pages.drop(columns="source_url"), on="set_id", how="left", validate="one_to_one")
-    live_candidates["collection_status"] = live_candidates["collection_status"].fillna(
-        pd.Series(np.where(live_candidates["set_id"].isin(mapping), "not_collected", "no_verified_legacy_url"), index=live_candidates.index)
-    )
-    comparable_rrp = live_candidates["catalogue_pln_as_displayed"].notna() & live_candidates["pl_rrp_legacy_candidate"].notna()
-    live_candidates["current_rrp_matches_legacy"] = (
-        live_candidates["catalogue_pln_as_displayed"].sub(live_candidates["pl_rrp_legacy_candidate"]).abs().lt(0.005)
-        .astype("boolean").where(comparable_rrp)
-    )
+    live_candidates, _ = analyse(args, sets, live_monthly, cpi, missing_latest_status="missing_published_minimum", source_name="promoklocki_published_monthly_min")
+    live_candidates = attach_current_page_metadata(live_candidates, live_pages, mapping)
     live_usable = live_candidates[live_candidates["outcome_status"].eq("provisional_usable")].copy()
     coverage = live_candidates.groupby(["retirement_year_proxy", "outcome_status"], dropna=False).size().unstack(fill_value=0)
     output = args.out

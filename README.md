@@ -10,7 +10,7 @@
 | [`data/original/`](data/original/) | Оригінальні Excel-файли авторів `Lego_Predict` із каталогом Brickset, статусами, посиланнями, архівом цін і фінальною таблицею. | Для звірки з першоджерелом або відтворення старої обробки. |
 | [`data/snapshots/2026-11-28/`](data/snapshots/2026-11-28/) | Готовий каталог, окремі цінові ряди, індекс інфляції, 36-місячні вибірки, покриття та `manifest.json`. | Основне джерело даних для гіпотез і графіків. Код аналізу має посилатися на конкретний датований зріз. |
 | `data/work/` | Тимчасові таблиці, кеші, пробні збірки та локальні результати. Git ігнорує цю папку. | Для запусків, які генерують файли. Папка з’явиться локально після створення або запуску відповідного скрипта. |
-| [`research/`](research/README.md) | Робоча зона команди та інструкція з читання даних. Для кожної гіпотези тут можна створити окрему папку зі скриптом або ноутбуком, графіками та висновком. | Сюди додавайте матеріали перевірки гіпотез, які має бачити команда. |
+| [`research/`](research/README.md) | Початкові ноутбуки [H1](research/h1/README.md) і [H2](research/h2/README.md), відкалібрований аналіз та перевірка відтворюваності. | Для запуску аналізу, перевірки цифр і підготовки матеріалів до захисту. |
 | [`update_2026/`](update_2026/README.md) | Скрипти отримання, побудови й перевірки датасету, Python-залежності та методологія. | Для аудиту або підготовки нового зрізу. |
 | [`legacy/`](legacy/README.md) | Оригінальний код авторів і вказівки до запуску. Вхідні Excel-файли для цих скриптів лежать у `data/original/`. | Для відтворення роботи авторів у локальній копії даних. |
 
@@ -23,7 +23,7 @@
 | Що потрібно | Файл | Що означає рядок |
 | --- | --- | --- |
 | Тема, деталі, мініфігурки, рік випуску та інші характеристики | [`set_catalog.csv.gz`](data/snapshots/2026-11-28/set_catalog.csv.gz) | Один набір або варіант за `set_id`. |
-| Цінова динаміка | [`promoklocki_current_monthly_min.csv.gz`](data/snapshots/2026-11-28/promoklocki_current_monthly_min.csv.gz) | Набір і місяць. Для графіків фактичних цін відбирайте `observation_status == "observed"`. |
+| Цінова динаміка | [`promoklocki_current_monthly_min.csv.gz`](data/snapshots/2026-11-28/promoklocki_current_monthly_min.csv.gz) | Набір і місяць. Для графіків спостережених пропозицій відбирайте `observation_status == "observed"`. |
 | Архівні ціни для порівняння з оригінальною методикою | [`promoklocki_monthly_history.csv.gz`](data/snapshots/2026-11-28/promoklocki_monthly_history.csv.gz) | Посилання джерела й місяць. Для зіставлених записів є `set_id`. Показник ряду — місячний максимум. |
 | 36-місячна зміна ціни з поправкою на інфляцію | [`analysis_3y_current_provisional.csv.gz`](data/snapshots/2026-11-28/analysis_3y_current_provisional.csv.gz) | Один придатний набір. `real_growth_pct` — реальний приріст у відсотках, `real_log_growth_3y` — відповідний логарифмічний приріст. |
 | Відбір вибірки та причини пропусків | [`analysis_3y_current_candidates.csv.gz`](data/snapshots/2026-11-28/analysis_3y_current_candidates.csv.gz) | Один із 4 004 кандидатів. Поле `outcome_status` показує результат відбору. |
@@ -47,11 +47,17 @@ git clone https://github.com/stashnid/Lego_Predict.git
 cd Lego_Predict
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r update_2026/requirements.txt
-python update_2026/validate_research_dataset.py data/snapshots/2026-11-28
+python -m pip install -r research/requirements.txt
+python -m research.calibration.check_project
 ```
 
-У Windows PowerShell створіть середовище командою `py -m venv .venv` і активуйте його через `.\.venv\Scripts\Activate.ps1`. Перевірка виведе розмір каталогу, кількість придатних наборів, межі покриття та результати звірки цін. Для аналізу достатньо таблиць із репозиторію. Для повторної збірки зі збережених входів скористайтеся [ZIP-релізом](https://github.com/stashnid/Lego_Predict/releases/tag/dataset-2026-11-28) та [командою відтворення](update_2026/RESEARCH_DATASET.md#відтворення-на-зафіксованих-входах).
+У Windows PowerShell створіть середовище командою `py -m venv .venv` і активуйте його через `.\.venv\Scripts\Activate.ps1`. Повний запуск перевіряє сирі джерела й таблиці зрізу, відтворює початкові ноутбуки, запускає відкалібрований аналіз і зберігає підсумки в `data/work/project_verification/`. Для запуску достатньо файлів репозиторію. [Методика та результати перевірки](research/calibration/VERIFICATION.md)
+
+Щоб також перебудувати всі таблиці із сирих входів, завантажте [ZIP-реліз](https://github.com/stashnid/Lego_Predict/releases/tag/dataset-2026-11-28) і передайте шлях до архіву.
+
+```bash
+python -m research.calibration.check_project --release-zip /path/to/LEGO_Dataset_2026-11-28.zip
+```
 
 ## Як додати перевірку гіпотези
 
