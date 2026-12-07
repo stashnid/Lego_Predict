@@ -1,7 +1,9 @@
 # %% [markdown]
+# Probability Theory and Statistics. Mini-Research Project.
+#
 # # The LEGO Investment Paradox: do licensed sets grow faster, and can we pick the winners?
 #
-# Taras Konoval, Andrii Humeniuk, Stas Hnidyk
+# Taras Konoval, Andrii Humeniuk, Stas Hnidyk · UCU, December 2026
 #
 # ## 1. Research topic and objective
 #
@@ -345,7 +347,7 @@ plt.tight_layout(); plt.show()
 #
 # **Inflation.** A typical set bought at the list price gained about 18% in real terms by three years after retirement, only 3.8% a year, and 63% of sets beat inflation (Appendix B). Our advice to a collector: do not pay extra for a licence, count the pieces you get for the money, and see LEGO as protection against inflation, not a way to get rich.
 #
-# **Limitations.** (1) We use the lowest *asking* price, not transaction prices, and ignore fees and storage. (2) 607 of 2609 comparable sets have no price 36 months later; the ones we kept are more often licensed, bigger and pricier (survivorship bias, Appendix E). (3) Plain p-values ignore the dependence inside themes, which is why we added cluster bootstraps. (4) "Licensed" is a Brickset theme group, so whole themes are classified at once. (5) Train labels for 2017–2019 use prices from 2020–2022, which an investor in early 2020 would not know yet. (6) One country, one horizon.
+# **Limitations.** (1) We use the lowest *asking* price, not transaction prices, and ignore fees and storage. (2) 607 of 2609 comparable sets have no price 36 months later; the ones we kept are more often licensed, bigger and pricier (survivorship bias, Appendix E). (3) Plain p-values ignore the dependence inside themes, which is why we added cluster bootstraps. (4) "Licensed" is a Brickset theme group, so whole themes are classified at once. (5) Train labels for 2017–2019 use prices from 2020–2022, which an investor in early 2020 would not know yet. (6) One country, one horizon. (7) The data are noisy: 10 items are not real sets (baseplates, hubs), 42 sets have a one-month price spike and 128 have a conflicting 2023 status in the Polish LEGO shop; dropping them does not change either conclusion (Appendix F).
 
 # %% [markdown]
 # ## References
@@ -461,3 +463,43 @@ def stat(t):
     return [len(t), t.licensed.mean(), t.pl_rrp_legacy_candidate.median(),
             t.pieces.median()]
 pd.DataFrame({"kept": stat(f[f.kept]), "dropped": stat(f[~f.kept])}, rows).round(2)
+
+# %% [markdown]
+# ## Appendix F. Robustness to noisy data
+#
+# We drop three kinds of doubtful rows and rerun both tests: items with 1–2 pieces (baseplates, Powered Up hubs, a transformer, road plates); sets whose price in the target month is more than 1.67 times off the median of the four neighbouring months; and sets whose 2023 status in the Polish LEGO shop ("available", "gift with purchase", "sold out", ...) conflicts with the retirement date we use.
+
+# %%
+mm = pd.read_csv(SNAP / "promoklocki_current_monthly_min.csv.gz", dtype={"set_id": str})
+mm = mm[mm.observation_status == "observed"].assign(m=lambda t: pd.PeriodIndex(t.month, freq="M"))
+by_set = dict(tuple(mm.groupby("set_id")))
+def spike(r):                                    # target month vs. median of months T-2..T+2
+    t, T = by_set[r.set_id], pd.Period(r.target_month, "M")
+    nb = t[(t.m >= T - 2) & (t.m <= T + 2) & (t.m != T)].price_pln
+    return len(nb) >= 2 and not 0.6 <= r.price_36 / nb.median() <= 1 / 0.6
+status = d.lego_status_2023.fillna("")
+bad = {"not a real set": d.pieces <= 2, "price spike": d.apply(spike, axis=1),
+       "status conflict": status.isin(["Dostępne teraz", "Chwilowo niedostępne",
+                                       "Upominek przy zakupie", "Wyprzedano"])
+                          | status.str.startswith("Przyjmujemy")}
+def rerun(keep):
+    s = d[keep].copy()
+    s["top"] = (s.g >= s.groupby("year").g.transform(lambda v: v.quantile(.75))).astype(int)
+    a, b = s.g[s.licensed], s.g[~s.licensed]
+    X, trn, tst = design(s, ["ln_ppp", "ln_pieces"]), s.year <= 2019, s.year >= 2020
+    m_ = LogisticRegression(C=np.inf, max_iter=20000).fit(X[trn], s.top[trn])
+    t = s[tst].assign(p=m_.predict_proba(X[tst])[:, 1], buy=0)
+    for _, gr in t.groupby("year"):
+        t.loc[gr.p.nlargest(int(round(.25 * len(gr)))).index, "buy"] = 1
+    p1, p2, pp = t[t.buy == 1].top.mean(), t[t.buy == 0].top.mean(), t.top.mean()
+    zz = (p1 - p2) / np.sqrt(pp * (1 - pp) * (1 / t.buy.sum() + 1 / (1 - t.buy).sum()))
+    return {"sets": len(s), "H1 gap, %": round(pct(a.mean() - b.mean()), 1),
+            "H1 Welch p": round(stats.ttest_ind(a, b, equal_var=False, alternative="greater").pvalue, 3),
+            "H2 precision": round(p1, 3), "H2 one-sided p": f"{stats.norm.sf(zz):.1e}"}
+rows = {"as in the report": rerun(d.g.notna())}
+rows.update({f"without {k} ({v.sum()})": rerun(~v) for k, v in bad.items()})
+rows["without all three"] = rerun(~(bad["not a real set"] | bad["price spike"] | bad["status conflict"]))
+pd.DataFrame(rows).T
+
+# %% [markdown]
+# In every row licensed sets are not ahead (H1 is not supported), and the "buy" picks stay well above the 25% base rate with a small p-value (H2 holds).
