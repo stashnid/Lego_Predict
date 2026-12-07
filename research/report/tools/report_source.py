@@ -1,9 +1,7 @@
 # %% [markdown]
-# Probability Theory and Statistics. Mini-Research Project.
-#
 # # The LEGO Investment Paradox: do licensed sets grow faster, and can we pick the winners?
 #
-# Taras Konoval, Andrii Humeniuk, Stas Hnidyk · UCU, December 2026
+# Taras Konoval, Andrii Humeniuk, Stas Hnidyk
 #
 # ## 1. Research topic and objective
 #
