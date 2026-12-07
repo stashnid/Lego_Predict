@@ -55,7 +55,7 @@ parts = []
 for c in nb["cells"]:
     src = "".join(c["source"])
     if c["cell_type"] == "markdown":
-        brk = ' style="page-break-before: always"' if src.lstrip().startswith("## Appendix") else ""
+        brk = ' style="page-break-before: always"' if src.lstrip().startswith("## References") else ""
         parts.append(f'<div class="md"{brk}>{render_md(src)}</div>')
         continue
     n = c["execution_count"]
