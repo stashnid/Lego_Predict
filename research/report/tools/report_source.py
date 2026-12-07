@@ -12,7 +12,7 @@
 # * **Q1.** Do licensed sets gain more in real terms than non-licensed sets three years after retirement?
 # * **Q2.** Using only what is known in the shop, can we pick the future top 25% of sets by real growth better than chance?
 #
-# Code and data: https://github.com/stashnid/Lego_Predict (snapshot `data/snapshots/2026-11-28`). To save space the plotting code is hidden in this PDF (it is in the notebook); all code that computes a number is shown.
+# Code and data: https://github.com/stashnid/Lego_Predict. All code that computes a number is shown.
 
 # %%
 import numpy as np, pandas as pd, matplotlib.pyplot as plt, seaborn as sns
@@ -58,18 +58,22 @@ for name, rule in filters.items():
 d["licensed"], d["year"] = d.licensed.astype(bool), d.year.astype(int)
 
 g_check = np.log(d.price_36 / d.price) - np.log(d.cpi_36m / d.cpi_base)  # formula above
-print(f"max |our g - dataset g| = {np.abs(g_check - d.g).max():.1e}")
+hold = [(pd.Period(t, "M") - pd.Period(b, "M")).n / 12            # release -> price month
+        for t, b in zip(d.target_month, d.base_month_proxy)]
+print(f"max |our g - dataset g| = {np.abs(g_check - d.g).max():.1e}, "
+      f"holding period {np.mean(hold):.2f} years on average")
 d[["name", "theme", "licensed", "year", "price", "price_36", "g"]].head(3)
 
 # %% [markdown]
-# So we have 2002 sets from 55 themes: 807 licensed and 1195 non-licensed. A set stays in shops for about 1.4 years, so the whole holding period is about 4.4 years (Appendix B).
+# So we have 2002 sets from 55 themes: 807 licensed and 1195 non-licensed. A set stays in shops for about 1.4 years, so the whole holding period is about 4.4 years.
 
 # %%
 lic, non = d[d.licensed], d[~d.licensed]
 def describe(t):
     return {"n": len(t), "mean g": t.g.mean(), "median g": t.g.median(),
             "sd g": t.g.std(), "skew of ratio": stats.skew(np.exp(t.g)),
-            "skew of g": stats.skew(t.g), "typical growth, %": pct(t.g.mean()),
+            "skew of g": stats.skew(t.g), "excess kurtosis of g": stats.kurtosis(t.g),
+            "typical growth, %": pct(t.g.mean()),
             "share g > 0": (t.g > 0).mean()}
 groups = {"licensed": lic, "non-licensed": non, "all": d}
 pd.DataFrame({name: describe(t) for name, t in groups.items()}).T.round(3)
@@ -77,7 +81,7 @@ pd.DataFrame({name: describe(t) for name, t in groups.items()}).T.round(3)
 # %% [markdown]
 # ## 3. Exploratory analysis
 #
-# The growth ratio has a long right tail (a few sets grew 5 to 10 times, skewness 1.9 and 3.5), while its logarithm is almost symmetric, so from now on we work with $g$. The two groups look surprisingly similar; licensed sets are even a bit behind.
+# The growth ratio has a long right tail (a few sets grew 5 to 10 times, skewness 1.9 and 3.5), while its logarithm is almost symmetric (skewness 0.06 and 0.27) with tails close to normal (excess kurtosis 0.36 and 1.10), so from now on we work with $g$. The two groups look surprisingly similar; licensed sets are even a bit behind.
 
 # %% tags=["hide-input"]
 fig, ax = plt.subplots(1, 2, figsize=(11, 2.3))
@@ -120,7 +124,7 @@ ax[1].legend(title=None, loc="lower right"); plt.tight_layout(); plt.show()
 #
 # $$H_0: p_1 = p_2 \qquad \text{vs.} \qquad H_1: p_1 > p_2$$
 #
-# Under $H_0$ the precision would be about 25%, like picking at random. Everywhere $\alpha = 0.05$; hypotheses, filters and model settings were fixed before the tests were run. A side question (does a typical set beat inflation?) is in Appendix B.
+# Under $H_0$ the precision would be about 25%, like picking at random. Everywhere $\alpha = 0.05$; hypotheses, filters and model settings were fixed before the tests were run.
 #
 # ## 5. H1: licensed vs. non-licensed
 #
@@ -139,7 +143,7 @@ print(f"variance ratio {x.var(ddof=1) / y.var(ddof=1):.2f}, "
       f"Brown-Forsythe W = {W_bf:.2f}, p = {p_bf:.3f}")
 
 # %% [markdown]
-# Shapiro–Wilk rejects normality in both groups, but with 807 and 1195 sets it notices even tiny deviations: $W \approx 0.99$, the QQ-plots are almost straight (Appendix A), and the t-test needs normal *means*, which the CLT gives at these sizes. The variances differ (Brown–Forsythe, i.e. Levene's test around the median, $p = 0.023$), so we use **Welch's t-test**:
+# Shapiro–Wilk rejects normality in both groups, but with 807 and 1195 sets it notices even tiny deviations: $W \approx 0.99$, and the t-test needs normal *means*, which the CLT gives at these sizes. The variances differ: the Brown–Forsythe test (a one-way ANOVA F-test on the distances $|g_i - \text{median of its group}|$, $W \sim F_{1,\,n_L + n_N - 2}$ under equal variances) gives $p = 0.023$. So we use **Welch's t-test**:
 #
 # $$T = \frac{\bar g_L - \bar g_N}{\sqrt{s_L^2/n_L + s_N^2/n_N}}, \qquad \nu = \frac{\left(s_L^2/n_L + s_N^2/n_N\right)^2}{\frac{(s_L^2/n_L)^2}{n_L - 1} + \frac{(s_N^2/n_N)^2}{n_N - 1}}$$
 #
@@ -161,7 +165,7 @@ print(f"difference {diff:.4f}, i.e. {pct(diff):.1f}%, "
 # %% [markdown]
 # $T = -2.09$ is far below the critical value 1.646, so **we cannot reject $H_0$** ($p = 0.98$). The p-value is close to 1, not to 0.05, because the difference goes the other way: a typical licensed set grew 4.5% *less* (95% CI −8.5% to −0.3%).
 #
-# As a check that does not need normality we use the **Mann–Whitney** test, $U_L = R_L - n_L(n_L+1)/2$, where $R_L$ is the sum of ranks of licensed sets in the joint sample and $E[U_L] = n_L n_N / 2$ under $H_0$. Since the spreads differ, we also run **Brunner–Munzel**, the rank analogue of Welch.
+# As a check that does not need normality we use the **Mann–Whitney** test of $H_0: P(g_L > g_N) = \frac{1}{2}$ against $H_1: P(g_L > g_N) > \frac{1}{2}$. Its statistic is $U_L = R_L - n_L(n_L+1)/2$, where $R_L$ is the sum of ranks of licensed sets in the joint sample; under $H_0$, $E[U_L] = n_L n_N / 2$, $\text{Var}(U_L) = n_L n_N (N+1)/12$, the standardized $U_L$ is approximately $N(0,1)$, and we reject if $Z \geq z_{0.95} = 1.645$. Since the spreads differ, we also run **Brunner–Munzel**, the rank analogue of Welch.
 
 # %%
 ranks = stats.rankdata(np.r_[x, y])
@@ -190,13 +194,37 @@ for _ in range(2000):
     if L.any() and (~L).any():
         boot.append(g_all[ii][L].mean() - g_all[ii][~L].mean())
 se_cl = np.std(boot, ddof=1)
+n_sw = (d.theme == "Star Wars").sum()
+print(f"{len(themes)} themes; Star Wars: {n_sw} of {lic_all.sum()} licensed sets")
 print(f"SE: independent sets {se:.4f}, whole themes {se_cl:.4f}, "
       f"design effect {(se_cl / se) ** 2:.1f}")
 lo, hi = pct(diff - 1.96 * se_cl), pct(diff + 1.96 * se_cl)
 print(f"95% CI with themes [{lo:.1f}%; {hi:.1f}%], diff / SE = {diff / se_cl:.2f}")
 
 # %% [markdown]
-# The variance is almost 10 times larger once themes are respected, and the interval now easily covers zero. So licensed sets are **neither better nor clearly worse**. Without Star Wars the gap shrinks to −2.9%, and licensed sets were ahead in only 2 of 9 retirement years (Appendix C).
+# The variance is almost 10 times larger once themes are respected, and the interval now easily covers zero. So licensed sets are **neither better nor clearly worse**.
+#
+# ### 5.3. Side question: does a typical set beat inflation?
+#
+# Here we test one sample against a fixed value: $H_0: \mu \leq 0$ vs. $H_1: \mu > 0$, where $\mu = E[g]$. The one-sample t-test uses $T = \bar{g} / (s/\sqrt{n}) \sim t_{n-1}$ under $H_0$ (at $\mu = 0$) and rejects if $T > t_{n-1,\,0.95}$. As checks we run the Wilcoxon signed-rank test ($g$ is nearly symmetric, skewness 0.16), the sign test ($S^+ \sim \text{Bin}(n, \frac{1}{2})$ under $H_0$) and again a bootstrap over whole themes. A separate random generator keeps the H2 numbers unchanged.
+
+# %%
+n_all, k_pos = len(g_all), int((g_all > 0).sum())
+r = stats.ttest_1samp(g_all, 0, alternative="greater")
+p_w = stats.wilcoxon(g_all, alternative="greater").pvalue
+p_s = stats.binomtest(k_pos, n_all, .5, alternative="greater").pvalue
+rng_inf = np.random.default_rng(1)
+draw = lambda: np.concatenate([idx[t] for t in rng_inf.choice(themes, len(themes))])
+boot_m = [g_all[draw()].mean() for _ in range(2000)]
+lo, hi = pct(np.percentile(boot_m, [2.5, 97.5]))
+print(f"t-test: T = {r.statistic:.2f}, p = {r.pvalue:.1e}; Wilcoxon p = {p_w:.1e}; "
+      f"sign test: {k_pos} of {n_all} above 0, p = {p_s:.1e}")
+m = g_all.mean()
+print(f"typical growth {pct(m):.1f}%, {pct(m / np.mean(hold)):.1f}% a year; "
+      f"95% CI with themes [{lo:.1f}%; {hi:.1f}%]")
+
+# %% [markdown]
+# All four reject $H_0$ (for the t-test $T = 15.7$; every p-value is below $10^{-30}$). A typical set gained 18.0% in real terms, about 3.8% a year, and even with themes as clusters the 95% interval runs from 11.3% to 25.3%. So sets do beat inflation, but slowly.
 #
 # ## 6. H2: can we pick the top 25%?
 #
@@ -225,7 +253,7 @@ for a, col, title, labs in [
 plt.tight_layout(); plt.show()
 
 # %% [markdown]
-# The clearest pattern: sets that are cheap **per piece** end up in the top more often, and the largest sets less often. Price and the number of pieces are strongly related, so putting both into a model "as is" gives unstable coefficients: their variance inflation factors $\text{VIF}_j = 1/(1 - R_j^2)$ are 10.1 and 12.6 (above 5 is a warning sign). Since $\ln(\text{price}) = \ln(\text{price per piece}) + \ln(\text{pieces})$, the pair "price per piece, pieces" carries exactly the same information, and with it no VIF is above 4.3 (Appendix D). So the model uses **ln(price per piece) and ln(pieces + 1)**, plus minifigures, 9 theme groups (base: Modern day; Art and crafts, Basic, Constraction and Historical have fewer than 30 train sets and are merged) and the sales channel (base: Retail).
+# The clearest pattern: sets that are cheap **per piece** end up in the top more often, and the largest sets less often. Price and the number of pieces are strongly related, so putting both into a model "as is" gives unstable coefficients: their variance inflation factors $\text{VIF}_j = 1/(1 - R_j^2)$ are 10.1 and 12.6 (above 5 is a warning sign). Since $\ln(\text{price}) = \ln(\text{price per piece}) + \ln(\text{pieces})$, the pair "price per piece, pieces" carries exactly the same information, and with it no VIF is above 4.3. So the model uses **ln(price per piece) and ln(pieces + 1)**, plus minifigures, 9 theme groups (base: Modern day; Art and crafts, Basic, Constraction and Historical have fewer than 30 train sets and are merged) and the sales channel (base: Retail).
 
 # %%
 n_train = tr.theme_group.value_counts()
@@ -237,11 +265,15 @@ def design(t, size_cols):       # bases: Modern day (largest non-licensed group)
     groups = pd.get_dummies(t.group).drop(columns="Modern day")
     channels = pd.get_dummies(t.channel).drop(columns="Retail")
     return pd.concat([t[size_cols + ["minifigs"]], groups, channels], axis=1).astype(float)
+def vif(cols):           # VIF_j = j-th diagonal element of the inverse correlation matrix
+    return np.diag(np.linalg.inv(np.corrcoef(design(d[trm], cols).values, rowvar=False)))
+print("VIF of ln price, ln pieces:", vif(["ln_price", "ln_pieces"])[:2].round(1),
+      "| largest VIF with ln price per piece:", vif(["ln_ppp", "ln_pieces"]).max().round(2))
 
 # %% [markdown]
 # ### 6.2. Logistic regression
 #
-# The outcome is 0/1, so we use a logistic regression. $\beta$ is found by maximum likelihood with Newton's method, $\beta \leftarrow \beta + (X^T W X)^{-1} X^T (y - p)$, $W = \mathrm{diag}(p_i(1-p_i))$, and checked against scikit-learn; standard errors come from $(X^T W X)^{-1}$. The likelihood-ratio statistic $LR = 2(\ell - \ell_0)$ is approximately $\chi^2_k$ under $H_0$.
+# The outcome is 0/1, so we use a logistic regression. $\beta$ is found by maximum likelihood with Newton's method, $\beta \leftarrow \beta + (X^T W X)^{-1} X^T (y - p)$, $W = \mathrm{diag}(p_i(1-p_i))$, and checked against scikit-learn; standard errors come from $(X^T W X)^{-1}$. The likelihood-ratio statistic $LR = 2(\ell - \ell_0)$ is approximately $\chi^2_k$ under $H_0$; we reject if $LR > \chi^2_{k,\,0.95}$.
 
 # %%
 X = design(d, ["ln_ppp", "ln_pieces"]); X.insert(0, "const", 1.0)
@@ -269,7 +301,7 @@ main_rows = ["ln_ppp", "ln_pieces", "minifigs", "Licensed", "Pre-school", "LEGO 
 coef.loc[main_rows].round(3)
 
 # %% [markdown]
-# The features matter together (LR test, $p = 5 \cdot 10^{-6}$), but they explain little (pseudo-$R^2 = 0.04$). Reading the odds ratios: halving the price per piece multiplies the odds of reaching the top by $2^{1.257} \approx 2.4$; at the same price per piece bigger sets do a bit worse (OR 0.70); Pre-school (Duplo) sets do much better (OR 5.15). **The licence adds nothing** (OR 1.09, $p = 0.68$), the same story as in H1. The full table is in Appendix D.
+# The features matter together (LR test, $p = 5 \cdot 10^{-6}$), but they explain little (pseudo-$R^2 = 0.04$). Reading the odds ratios: halving the price per piece multiplies the odds of reaching the top by $2^{1.257} \approx 2.4$; at the same price per piece bigger sets do a bit worse (OR 0.70); Pre-school (Duplo) sets do much better (OR 5.15). **The licence adds nothing** (OR 1.09, $p = 0.68$), the same story as in H1.
 #
 # ### 6.3. The main test: is "buy" better than random?
 
@@ -287,7 +319,7 @@ pd.DataFrame([[TP, FP], [FN, TN]], ["model: buy", "model: not buy"], ["top", "no
 #
 # $$Z = \frac{\hat p_1 - \hat p_2}{\sqrt{\hat p (1-\hat p)\left(\frac{1}{n_1} + \frac{1}{n_2}\right)}} \approx N(0,1) \;\; \text{under}\; H_0, \qquad \hat p = \frac{TP + FN}{n}$$
 #
-# The $\chi^2$ test of independence for the same 2×2 table is its two-sided version ($\chi^2 = Z^2$), and an exact binomial test compares the precision with the base rate.
+# We reject $H_0$ if $Z > z_{0.95} = 1.645$. The $\chi^2$ test of independence for the same 2×2 table is its two-sided version ($\chi^2 = Z^2$), and an exact binomial test compares the precision with the base rate.
 
 # %%
 n_buy, n_not = TP + FP, FN + TN
@@ -335,7 +367,7 @@ ax[1].set(title="Share of top sets by predicted probability, %", xlabel="")
 plt.tight_layout(); plt.show()
 
 # %% [markdown]
-# The whole interval is above zero, so the result survives the dependence inside themes. The model ranks sets only modestly (AUC 0.62), but the share of top sets grows steadily with the prediction, and precision is stable across test years (34–44%). Without the number of pieces the model is clearly weaker (precision 30.4%, Appendix D).
+# The whole interval is above zero, so the result survives the dependence inside themes. The model ranks sets only modestly (AUC 0.62), but the share of top sets grows steadily with the prediction, and precision is stable across test years (34–44%).
 #
 # ## 7. Conclusions
 #
@@ -343,9 +375,9 @@ plt.tight_layout(); plt.show()
 #
 # **H2 is supported, but the effect is small.** A simple logistic model picks top sets better than chance (37.6% vs. 25.2%, $p \approx 2 \cdot 10^{-7}$), and this holds with themes as clusters. The useful signal is a low price per piece; licence and minifigures do not help. Still, six out of ten "buy" picks are not stars, and AUC is only 0.62.
 #
-# **Inflation.** A typical set bought at the list price gained about 18% in real terms by three years after retirement, only 3.8% a year, and 63% of sets beat inflation (Appendix B). Our advice to a collector: do not pay extra for a licence, count the pieces you get for the money, and see LEGO as protection against inflation, not a way to get rich.
+# **Inflation.** A typical set bought at the list price gained about 18% in real terms by three years after retirement, only 3.8% a year, and 63% of sets beat inflation; all four tests in 5.3 agree. Our advice to a collector: do not pay extra for a licence, count the pieces you get for the money, and see LEGO as protection against inflation, not a way to get rich.
 #
-# **Limitations.** (1) We use the lowest *asking* price, not transaction prices, and ignore fees and storage. (2) 607 of 2609 comparable sets have no price 36 months later; the ones we kept are more often licensed, bigger and pricier (survivorship bias, Appendix E). (3) Plain p-values ignore the dependence inside themes, which is why we added cluster bootstraps. (4) "Licensed" is a Brickset theme group, so whole themes are classified at once. (5) Train labels for 2017–2019 use prices from 2020–2022, which an investor in early 2020 would not know yet. (6) One country, one horizon.
+# **Limitations.** (1) We use the lowest *asking* price, not transaction prices, and ignore fees and storage. (2) Only 2185 of 4004 retired sets have a price 36 months later, and the missing ones are not random (survivorship bias). (3) Plain p-values ignore the dependence inside themes, which is why we added cluster bootstraps. (4) "Licensed" is a Brickset theme group, so whole themes are classified at once. (5) Train labels for 2017–2019 use prices from 2020–2022, which an investor in early 2020 would not know yet. (6) One country, one horizon.
 
 # %% [markdown]
 # ## References
@@ -358,106 +390,3 @@ plt.tight_layout(); plt.show()
 # * Shanaev, S., Shimkus, N., Ghimire, B., & Sharma, S. (2020). Children's toy or grown-ups' gamble? LEGO sets as an alternative investment. *Journal of Risk Finance*, 21(5), 577–620.
 # * Welch, B. L. (1947). The generalization of "Student's" problem when several different population variances are involved. *Biometrika*, 34(1–2), 28–35.
 # * Data: Brickset (brickset.com), Rebrickable (rebrickable.com), Promoklocki.pl, Statistics Poland (stat.gov.pl); Lego_Predict by B. Podgórski and W. Szczepańska (github.com/BartekPodgorski/Lego_Predict).
-#
-# ## Appendix A. Normality of g
-
-# %%
-fig, ax = plt.subplots(1, 2, figsize=(10, 3))
-for a, v, lab in [(ax[0], x, "licensed"), (ax[1], y, "non-licensed")]:
-    stats.probplot(v, plot=a); a.set_title(f"QQ-plot of g, {lab}")
-plt.tight_layout(); plt.show()
-print(f"skewness of g: {stats.skew(x):.2f} and {stats.skew(y):.2f}; "
-      f"excess kurtosis: {stats.kurtosis(x):.2f} and {stats.kurtosis(y):.2f}")
-
-# %% [markdown]
-# ## Appendix B. Does a typical set beat inflation?
-#
-# One sample against the fixed value 0: $H_0: \mu \leq 0$ vs. $H_1: \mu > 0$. One-sample t-test, $T = \bar{g} / (s/\sqrt{n}) \sim t_{n-1}$ under $H_0$, plus the Wilcoxon signed-rank test and the sign test as checks without normality, and again a bootstrap over themes.
-
-# %%
-hold = [(pd.Period(t, "M") - pd.Period(b, "M")).n / 12            # release -> price month
-        for t, b in zip(d.target_month, d.base_month_proxy)]
-print(f"holding period: {np.mean(hold):.2f} years on average")
-n = len(g_all)
-r = stats.ttest_1samp(g_all, 0, alternative="greater")
-print(f"t-test: T = {r.statistic:.2f}, p = {r.pvalue:.1e}")
-print(f"Wilcoxon: p = {stats.wilcoxon(g_all, alternative='greater').pvalue:.1e}")
-k_pos = int((g_all > 0).sum())
-p_sign = stats.binomtest(k_pos, n, .5, alternative="greater").pvalue
-print(f"sign test: {k_pos} of {n} sets beat inflation, p = {p_sign:.1e}")
-m, s_m = g_all.mean(), g_all.std(ddof=1) / np.sqrt(n)
-boot_m = [g_all[np.concatenate([idx[t] for t in rng.choice(themes, len(themes))])].mean()
-          for _ in range(2000)]
-lo, hi = pct(np.percentile(boot_m, [2.5, 97.5]))
-print(f"typical real growth {pct(m):.1f}%, 95% CI [{pct(m - 1.96 * s_m):.1f}%; "
-      f"{pct(m + 1.96 * s_m):.1f}%], with themes [{lo:.1f}%; {hi:.1f}%]")
-print(f"per year of holding: {pct(m / np.mean(hold)):.1f}%")
-
-# %% [markdown]
-# All tests reject $H_0$: a typical set gained about 18% in real terms over about 4.4 years, and 63% of sets beat inflation.
-#
-# ## Appendix C. H1 without Star Wars and by retirement year
-
-# %%
-sw = (d.theme == "Star Wars").values
-gap_sw = g_all[lic_all & ~sw].mean() - g_all[~lic_all].mean()
-r = stats.ttest_ind(g_all[lic_all & ~sw], g_all[~lic_all], equal_var=False)
-print(f"Star Wars: {sw.sum()} of {lic_all.sum()} licensed sets; without it the gap is "
-      f"{pct(gap_sw):.1f}%, two-sided p = {r.pvalue:.2f}")
-yr = d.groupby(["year", "licensed"]).g.mean().unstack()
-pd.DataFrame({"sets": d.groupby("year").size(),
-              "licensed sets": d.groupby("year").licensed.sum(),
-              "typical growth, licensed %": pct(yr[True]).round(1),
-              "non-licensed %": pct(yr[False]).round(1),
-              "gap, %": pct(yr[True] - yr[False]).round(1)}).astype(object).T
-
-# %% [markdown]
-# ## Appendix D. H2: VIF, full coefficient table and other settings
-#
-# $\text{VIF}_j = 1/(1 - R_j^2)$, where $R_j^2$ comes from regressing feature $j$ on the other features; it equals the $j$-th diagonal element of the inverse correlation matrix of the features.
-
-# %%
-def vif(cols):
-    return np.diag(np.linalg.inv(np.corrcoef(design(d[trm], cols).values, rowvar=False)))
-print("VIF of ln price, ln pieces:", vif(["ln_price", "ln_pieces"])[:2].round(1))
-print("largest VIF with ln price per piece:", vif(["ln_ppp", "ln_pieces"]).max().round(2))
-coef.round(3)
-
-# %%
-def variant(size_cols, rule):
-    Xv = design(d, size_cols); Xv.insert(0, "const", 1.0)
-    m_ = LogisticRegression(C=np.inf, fit_intercept=False, max_iter=20000, tol=1e-10)
-    m_.fit(Xv[trm].values, ytr)
-    t = te[["year", "top"]].copy()
-    t["p"] = m_.predict_proba(Xv[tem].values)[:, 1]
-    if rule == "top25":
-        t["buy"] = 0
-        for yr_, s in t.groupby("year"):
-            t.loc[s.p.nlargest(int(round(.25 * len(s)))).index, "buy"] = 1
-    else:
-        t["buy"] = (t.p > rule).astype(int)
-    a1, a2, ap = t[t.buy == 1].top.mean(), t[t.buy == 0].top.mean(), t.top.mean()
-    zz = (a1 - a2) / np.sqrt(ap * (1 - ap) * (1 / t.buy.sum() + 1 / (1 - t.buy).sum()))
-    return {"'buy' sets": int(t.buy.sum()), "precision": round(a1, 3), "Z": round(zz, 2),
-            "one-sided p": f"{stats.norm.sf(zz):.1e}"}
-
-pd.DataFrame({"main model, top 25% per year": variant(["ln_ppp", "ln_pieces"], "top25"),
-              "price only (no pieces)": variant(["ln_price"], "top25"),
-              "main model, buy if p > 0.5": variant(["ln_ppp", "ln_pieces"], .5),
-              "main model, buy if p > 0.25": variant(["ln_ppp", "ln_pieces"], .25)}).T
-
-# %% [markdown]
-# ## Appendix E. Who dropped out of the sample (survivorship bias)
-#
-# Candidates that pass the same type filters (real sets, released from 2015) but have no price 36 months after retirement, compared with the 2002 sets we kept.
-
-# %%
-f = cand[~cand.category.isin(["Gear", "Random", "Extended"])
-         & ~cand.theme.isin(["Gear", "Promotional"]) & (cand.release_year >= 2015)].copy()
-f["kept"] = f.set_id.isin(d.set_id)
-f["licensed"] = f.licensed_theme_group_proxy.astype(bool)
-rows = ["sets", "share licensed", "median list price, PLN", "median pieces"]
-def stat(t):
-    return [len(t), t.licensed.mean(), t.pl_rrp_legacy_candidate.median(),
-            t.pieces.median()]
-pd.DataFrame({"kept": stat(f[f.kept]), "dropped": stat(f[~f.kept])}, rows).round(2)
